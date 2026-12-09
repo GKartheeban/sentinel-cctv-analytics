@@ -7,7 +7,9 @@ imports rule classes directly; it builds them from config through the registry.
 from __future__ import annotations
 
 import logging
+import os
 import time
+import uuid
 from abc import ABC, abstractmethod
 from typing import ClassVar
 
@@ -32,9 +34,11 @@ def register_rule(rule_type: str):
 class Rule(ABC):
     type: ClassVar[str]
 
-    def __init__(self, cfg, camera_id: str):
+    def __init__(self, cfg, camera_id: str, tz: str = "UTC"):
         self.cfg = cfg
         self.camera_id = camera_id
+        self.tz = tz
+        self.classes = set(getattr(cfg, "classes", []) or [])
 
     @abstractmethod
     def update(self, tracks: list[Track], t: FrameTime) -> list[Event]:
@@ -42,6 +46,32 @@ class Rule(ABC):
 
     def gc(self, live_track_ids: set[int]) -> None:
         """Drop state for tracks that no longer exist. Keeps memory bounded."""
+
+    # ---- helpers for subclasses -----------------------------------------
+    def wants(self, track: Track) -> bool:
+        return not self.classes or track.object_class in self.classes
+
+    def make_event(self, track: Track, t: FrameTime, **extra) -> Event:
+        return Event(
+            event_id=new_event_id(t.capture_ts),
+            camera_id=self.camera_id,
+            event_type=self.type,
+            track_id=track.track_id,
+            object_class=track.object_class,
+            timestamp=t.capture_ts,
+            zone_or_line=self.cfg.id,
+            confidence=round(track.smoothed_conf or track.confidence, 4),
+            bbox=tuple(round(v, 1) for v in track.bbox),
+            extra=extra,
+        )
+
+
+def new_event_id(ts: float) -> str:
+    """Time-ordered UUID (v7 layout): sorts by time, unique, safe to replay."""
+    ms = int(ts * 1000) & ((1 << 48) - 1)
+    rand = int.from_bytes(os.urandom(10), "big")
+    value = (ms << 80) | (0x7 << 76) | ((rand >> 62) & 0xFFF) << 64 | (0b10 << 62) | (rand & ((1 << 62) - 1))
+    return str(uuid.UUID(int=value))
 
 
 class GuardedRule:
@@ -86,5 +116,5 @@ def build_rules(camera_cfg) -> list[GuardedRule]:
         cls = RULE_REGISTRY.get(rc.type)
         if cls is None:
             raise ValueError(f"no rule registered for type {rc.type!r}")
-        rules.append(GuardedRule(cls(rc, camera_cfg.camera_id)))
+        rules.append(GuardedRule(cls(rc, camera_cfg.camera_id, tz=camera_cfg.timezone)))
     return rules

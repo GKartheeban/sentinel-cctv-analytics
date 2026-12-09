@@ -4,9 +4,10 @@ Reads camera streams (RTSP or video files), detects and tracks people and
 vehicles, applies per-camera rules from YAML (zone intrusion, line crossing,
 loitering), and emits events through a REST API.
 
-> Status: **skeleton**. Supervision, config validation, the rules plugin
-> registry and the API's health endpoints work. Ingest, inference, tracking,
-> rule logic and events are stubs marked `TODO(day N)`.
+> Status: **day 1**. Supervision, config validation, the API health
+> endpoints, all three rules (58 tests), PyAV ingest, ONNX YOLO11n detection
+> and ByteTrack tracking work, end to end in the offline demo. Live camera
+> workers, the event store, clips and the degradation ladder are next.
 
 ## Quick start
 
@@ -25,6 +26,29 @@ ffprobe rtsp://localhost:8554/cam1   # the simulated camera stream
 
 Without clips, each simulated camera streams a test pattern. To use real
 footage, put `cam1.mp4` / `cam2.mp4` in `data/clips/`.
+
+## Demo: run the full pipeline on a video
+
+Runs YOLO11n -> ByteTrack -> zone / line / loiter rules on a file and saves an
+annotated video, `events.json` and one snapshot per event.
+
+```bash
+pip install -r requirements.txt
+mkdir -p models data/clips out
+
+# model: copy it out of the engine image (the stack must be running)
+docker compose up -d engine
+docker compose cp engine:/app/models/yolo11n.onnx models/
+
+# test clip: OpenCV's pedestrian sample, converted to MP4
+curl -L -o /tmp/vtest.avi https://github.com/opencv/opencv/raw/4.x/samples/data/vtest.avi
+ffmpeg -y -loglevel error -i /tmp/vtest.avi -c:v libx264 -pix_fmt yuv420p data/clips/vtest.mp4
+
+python -m sentinel.demo --video data/clips/vtest.mp4 --config configs/demo_vtest.yaml --camera vtest --out out/
+```
+
+To place zones and lines for a new clip, save its first frame with a
+coordinate grid: `python -m sentinel.demo --video <clip> --camera vtest --config configs/demo_vtest.yaml --grid out/grid.jpg`.
 
 ## Run the tests
 
