@@ -1,21 +1,22 @@
 {
   "name": "Sentinel CCTV Analytics",
-  "image": "mcr.microsoft.com/devcontainers/python:3.11",
+  "build": { "dockerfile": "Dockerfile" },
 
   // 4 cores / 16 GB: enough for YOLO11n on CPU + 2-4 test streams.
-  // Uses 4 core-hours per hour, so the free 120 core-hours = ~30 hours.
   "hostRequirements": {
     "cpus": 4,
     "memory": "16gb"
   },
 
   "features": {
-    // Lets you run `docker compose up` inside the codespace
-    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
+    // moby:false = install official Docker CE instead of Moby packages
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {
+      "moby": false
+    }
   },
 
-  // FFmpeg for re-streaming test clips; project deps if the file exists
-  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y ffmpeg && pip install --upgrade pip && if [ -f requirements.txt ]; then pip install -r requirements.txt; fi",
+  // FFmpeg is now in the Dockerfile; only Python deps here
+  "postCreateCommand": "pip install --upgrade pip && if [ -f requirements.txt ]; then pip install -r requirements.txt; fi",
 
   "forwardPorts": [8000, 8554],
   "portsAttributes": {
