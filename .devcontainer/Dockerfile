@@ -6,3 +6,4 @@ RUN grep -rl yarnpkg /etc/apt/sources.list.d/ | xargs -r rm -f \
  && apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg \
  && rm -rf /var/lib/apt/lists/*
+EOF
