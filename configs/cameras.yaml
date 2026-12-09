@@ -1,0 +1,47 @@
+# Sentinel camera config. Coordinates are in source-video pixels.
+# Validated at start-up; an invalid file stops the engine with a clear error.
+
+engine:
+  data_dir: /data
+  db_path: /data/events.db
+  model_path: models/yolo11n.onnx
+  api_port: 8000
+  max_batch: 4          # 8 on GPU
+  batch_deadline_ms: 25
+
+cameras:
+  - camera_id: cam1
+    source: rtsp://mediamtx:8554/cam1
+    timezone: Asia/Kolkata
+    priority: 1
+    analysis_fps: 10
+    rules:
+      - id: restricted_yard
+        type: zone_intrusion
+        polygon: [[100, 380], [620, 360], [700, 700], [80, 710]]
+        classes: [person]
+        time_window: {start: "22:00", end: "06:00"}
+        min_dwell_s: 0.5
+        min_conf: 0.45
+        save_clip: true
+
+      - id: gate_line
+        type: line_crossing
+        line: [[300, 520], [980, 540]]
+        in_side: left
+        classes: [person, car, truck, motorcycle, bicycle]
+
+      - id: entrance_loiter
+        type: loitering
+        polygon: [[800, 300], [1100, 300], [1100, 600], [800, 600]]
+        threshold_s: 30
+
+  - camera_id: cam2
+    source: rtsp://mediamtx:8554/cam2
+    priority: 2
+    analysis_fps: 10
+    rules:
+      - id: dock_line
+        type: line_crossing
+        line: [[200, 400], [1000, 420]]
+        classes: [person, truck]

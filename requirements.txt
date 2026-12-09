@@ -1,0 +1,11 @@
+# Runtime dependencies (engine container)
+av>=12.0                       # PyAV: demux + decode, with timeouts
+numpy>=1.26,<3
+opencv-python-headless>=4.9    # resize, JPEG encode, pointPolygonTest
+onnxruntime>=1.18              # CPU; swap for onnxruntime-gpu on a CUDA image
+supervision>=0.22              # ByteTrack (MIT licence)
+fastapi>=0.110
+uvicorn[standard]>=0.29
+pydantic>=2.6
+pyyaml>=6.0
+psutil>=5.9

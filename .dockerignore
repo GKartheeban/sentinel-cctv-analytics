@@ -1,0 +1,10 @@
+.git
+.devcontainer
+.venv
+**/__pycache__
+.pytest_cache
+data/
+bench/
+tests/
+*.onnx
+*.pt

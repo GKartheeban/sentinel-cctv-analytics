@@ -1,0 +1,164 @@
+"""The Orchestrator: parent process of the engine.
+
+It does no video work itself. It starts children, watches their heartbeats,
+restarts them with backoff, quarantines ones that keep failing, and publishes
+health. Docker restarts the Orchestrator itself if it ever dies.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import multiprocessing as mp
+import os
+import signal
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+from sentinel.config.models import EngineConfig
+from sentinel.orchestrator import workers
+from sentinel.orchestrator.backoff import Backoff, RestartBreaker
+
+log = logging.getLogger("orchestrator")
+CTX = mp.get_context("spawn")
+
+HEALTHY_RESET_S = 60.0  # a child running this long gets its backoff reset
+QUARANTINE_PROBE_S = 300.0
+
+
+@dataclass
+class Managed:
+    name: str
+    target: Callable[..., None]
+    args: tuple[Any, ...]
+    heartbeat: Any = field(default_factory=lambda: CTX.Value("d", 0.0))
+    backoff: Backoff = field(default_factory=Backoff)
+    breaker: RestartBreaker = field(default_factory=RestartBreaker)
+    proc: Any = None
+    state: str = "STOPPED"  # STARTING RUNNING RESTARTING QUARANTINED STOPPED
+    started_at: float = 0.0
+    restart_at: float = 0.0
+    restarts: int = 0
+
+
+class Supervisor:
+    def __init__(self, config: EngineConfig, config_path: str):
+        self.config = config
+        self.config_path = config_path
+        self.settings = config.engine
+        self.children: dict[str, Managed] = {}
+        self.stopping = False
+        Path(self.settings.data_dir).mkdir(parents=True, exist_ok=True)
+
+    # ---- lifecycle -------------------------------------------------------
+    def run(self) -> None:
+        signal.signal(signal.SIGTERM, self._on_signal)
+        signal.signal(signal.SIGINT, self._on_signal)
+        self._register_children()
+        for m in self.children.values():
+            self._start(m)
+        log.info("orchestrator up: %d children", len(self.children))
+
+        while not self.stopping:
+            now = time.monotonic()
+            for m in self.children.values():
+                self._check(m, now)
+            # TODO(day 2): self.handle_commands() for add/remove camera from the API
+            # TODO(day 3): self.degrade.tick(self.metrics())
+            self._write_health()
+            time.sleep(0.5)
+
+        self._stop_all()
+
+    def _register_children(self) -> None:
+        s = self.settings
+        self.children["api"] = Managed(
+            name="api",
+            target=workers.run_api,
+            args=(s.api_host, s.api_port, self.config_path, s.data_dir),
+        )
+        for cam in self.config.cameras:
+            name = f"camera:{cam.camera_id}"
+            self.children[name] = Managed(
+                name=name, target=workers.run_camera, args=(cam.model_dump(mode="json"),)
+            )
+        # TODO(day 2): inference service, event sink, clip recorder
+
+    # ---- supervision -----------------------------------------------------
+    def _start(self, m: Managed) -> None:
+        m.heartbeat.value = time.monotonic()
+        m.proc = CTX.Process(target=m.target, args=(*m.args, m.heartbeat), name=m.name, daemon=True)
+        m.proc.start()
+        m.state, m.started_at = "RUNNING", time.monotonic()
+        log.info("started %s (pid %s)", m.name, m.proc.pid)
+
+    def _check(self, m: Managed, now: float) -> None:
+        if m.state in ("RESTARTING", "QUARANTINED"):
+            if now >= m.restart_at:
+                self._start(m)
+            return
+        if m.state != "RUNNING":
+            return
+
+        if not m.proc.is_alive():
+            log.warning("%s exited with code %s", m.name, m.proc.exitcode)
+            self._schedule_restart(m, now)
+        elif now - m.heartbeat.value > self.settings.heartbeat_timeout_s:
+            log.warning("%s missed heartbeat for %.1fs: killing", m.name, now - m.heartbeat.value)
+            self._kill(m)
+            self._schedule_restart(m, now)
+        elif now - m.started_at > HEALTHY_RESET_S:
+            m.backoff.reset()
+
+    def _schedule_restart(self, m: Managed, now: float) -> None:
+        m.restarts += 1
+        if m.breaker.record_restart():
+            m.state, m.restart_at = "QUARANTINED", now + QUARANTINE_PROBE_S
+            log.error("%s QUARANTINED, next probe in %.0fs", m.name, QUARANTINE_PROBE_S)
+        else:
+            delay = m.backoff.next_delay()
+            m.state, m.restart_at = "RESTARTING", now + delay
+            log.info("%s restart in %.1fs", m.name, delay)
+
+    @staticmethod
+    def _kill(m: Managed) -> None:
+        if m.proc and m.proc.is_alive():
+            m.proc.terminate()
+            m.proc.join(2.0)
+            if m.proc.is_alive():
+                m.proc.kill()
+                m.proc.join(1.0)
+
+    def _stop_all(self) -> None:
+        log.info("stopping all children")
+        for m in self.children.values():
+            self._kill(m)
+            m.state = "STOPPED"
+        self._write_health()
+
+    def _on_signal(self, signum, _frame) -> None:
+        log.info("signal %s received", signum)
+        self.stopping = True
+
+    # ---- health ----------------------------------------------------------
+    def _write_health(self) -> None:
+        """Atomic JSON snapshot the API serves. TODO: move to shared memory."""
+        now = time.monotonic()
+        data = {
+            "updated_at": time.time(),
+            "children": {
+                m.name: {
+                    "state": m.state,
+                    "pid": m.proc.pid if m.proc else None,
+                    "restarts": m.restarts,
+                    "heartbeat_age_s": round(now - m.heartbeat.value, 2),
+                }
+                for m in self.children.values()
+            },
+        }
+        path = Path(self.settings.data_dir) / "health.json"
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data))
+        os.replace(tmp, path)
