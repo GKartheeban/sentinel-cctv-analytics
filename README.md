@@ -20,7 +20,7 @@ Built for the Velozity Global *CCTV Analytics Engineer* take-home.
 
 ### Option A: pre-built images (no build, about 2 minutes)
 
-Download `sentinel-runkit-1.0.zip` from the [Releases page](../../releases), unzip it, then:
+Download `sentinel-runkit-1.1.zip` from the [Releases page](../../releases), unzip it, then:
 
 ```bash
 ./run.sh            # macOS / Linux
