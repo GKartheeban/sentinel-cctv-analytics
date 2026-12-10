@@ -54,6 +54,18 @@ class CameraPipeline:
         for rule in self.rules:
             rule.rule.gc(live)
 
+    def reset_tracking(self, tracker) -> None:
+        """After a long stream gap: fresh tracker, forget per-track state, keep line totals.
+
+        A new tracker restarts IDs at 1, so per-track rule state from before the
+        gap must go, or an old track #3 would be confused with a new track #3.
+        """
+        self.tracker = tracker
+        self.ema.clear()
+        self.last_seen.clear()
+        for rule in self.rules:
+            rule.rule.gc(set())
+
     def line_counts(self) -> dict[str, dict[str, int]]:
         out = {}
         for g in self.rules:

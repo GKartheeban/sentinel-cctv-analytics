@@ -114,6 +114,7 @@ class OnnxDetector:
     ):
         import onnxruntime as ort
 
+        ort.set_default_logger_severity(3)  # hide harmless warnings, e.g. GPU probing on VMs
         self.conf_threshold, self.iou_threshold, self.imgsz = conf_threshold, iou_threshold, imgsz
         available = ort.get_available_providers()
         if device == "cpu" or "CUDAExecutionProvider" not in available:

@@ -33,16 +33,8 @@ def run_api(host: str, port: int, config_path: str, data_dir: str, heartbeat) ->
     uvicorn.run("sentinel.api.main:app", host=host, port=port, log_level="info")
 
 
-def run_camera(camera: dict, heartbeat) -> None:
-    """One camera pipeline: ingest -> (inference via batcher) -> track -> rules.
+def run_camera(camera: dict, settings: dict, heartbeat) -> None:
+    """Moved to sentinel.camera_worker; kept here so old imports keep working."""
+    from sentinel.camera_worker import run_camera as _run
 
-    SKELETON: only heartbeats for now, so supervision can be tested end to end.
-    TODO(day 1): open source with sentinel.ingest.source.FrameSource, publish
-    frames to the shared-memory ring, consume detections, run tracker + rules.
-    """
-    logging.basicConfig(level=logging.INFO)
-    log = logging.getLogger(f"camera.{camera['camera_id']}")
-    log.info("camera worker started (skeleton) source=%s", camera["source"])
-    while True:
-        heartbeat.value = time.monotonic()
-        time.sleep(1.0)
+    _run(camera, settings, heartbeat)

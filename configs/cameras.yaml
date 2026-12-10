@@ -10,36 +10,44 @@ engine:
   batch_deadline_ms: 25
 
 cameras:
+  # cam1 streams data/clips/cam1.mp4 (copy of OpenCV's vtest pedestrian clip, 768x576).
+  # Rules match that scene; adjust after viewing a frame with `sentinel.demo --grid`.
   - camera_id: cam1
     source: rtsp://mediamtx:8554/cam1
     timezone: Asia/Kolkata
     priority: 1
-    analysis_fps: 10
+    analysis_fps: 8
+    classes: [person, bicycle, car, motorcycle, bus, truck]
+    min_box_height_px: 30
     rules:
-      - id: restricted_yard
+      - id: restricted_area
         type: zone_intrusion
-        polygon: [[100, 380], [620, 360], [700, 700], [80, 710]]
+        polygon: [[60, 330], [330, 330], [330, 560], [60, 560]]
         classes: [person]
-        time_window: {start: "22:00", end: "06:00"}
         min_dwell_s: 0.5
-        min_conf: 0.45
+        min_conf: 0.4
         save_clip: true
+        # time_window: {start: "22:00", end: "06:00"}   # enable for after-hours only
 
-      - id: gate_line
+      - id: center_line
         type: line_crossing
-        line: [[300, 520], [980, 540]]
-        in_side: left
-        classes: [person, car, truck, motorcycle, bicycle]
+        line: [[384, 120], [384, 570]]
+        in_side: left   # line runs top->bottom: walking towards screen-right counts IN
+        classes: [person, bicycle, car, motorcycle, bus, truck]
 
-      - id: entrance_loiter
+      - id: plaza_loiter
         type: loitering
-        polygon: [[800, 300], [1100, 300], [1100, 600], [800, 600]]
-        threshold_s: 30
+        polygon: [[420, 200], [700, 200], [700, 450], [420, 450]]
+        classes: [person]
+        threshold_s: 6
+        gap_grace_s: 2
 
+  # cam2 streams a synthetic test pattern (no people): exercises connection,
+  # reconnect and health; expect zero events.
   - camera_id: cam2
     source: rtsp://mediamtx:8554/cam2
     priority: 2
-    analysis_fps: 10
+    analysis_fps: 2
     rules:
       - id: dock_line
         type: line_crossing

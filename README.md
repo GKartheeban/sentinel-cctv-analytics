@@ -4,10 +4,11 @@ Reads camera streams (RTSP or video files), detects and tracks people and
 vehicles, applies per-camera rules from YAML (zone intrusion, line crossing,
 loitering), and emits events through a REST API.
 
-> Status: **day 1**. Supervision, config validation, the API health
-> endpoints, all three rules (58 tests), PyAV ingest, ONNX YOLO11n detection
-> and ByteTrack tracking work, end to end in the offline demo. Live camera
-> workers, the event store, clips and the degradation ladder are next.
+> Status: **day 2, step 2**. The live stack works end to end: camera workers pull
+> RTSP from MediaMTX, run YOLO11n + ByteTrack + the three rules, reconnect with
+> backoff when the stream drops, and store events in SQLite with snapshots. The API
+> serves health per camera and events with filters. Clips, cross-camera batching
+> and load shedding are next.
 
 ## Quick start
 
@@ -26,6 +27,19 @@ ffprobe rtsp://localhost:8554/cam1   # the simulated camera stream
 
 Without clips, each simulated camera streams a test pattern. To use real
 footage, put `cam1.mp4` / `cam2.mp4` in `data/clips/`.
+
+## Live: events from the RTSP streams
+
+```bash
+cp data/clips/vtest.mp4 data/clips/cam1.mp4     # cam1 streams real pedestrians
+docker compose up --build -d
+docker compose logs -f engine | grep -E "EVENT|stream|reconnect"
+curl -s localhost:8000/health | python -m json.tool
+curl -s "localhost:8000/events?camera_id=cam1&limit=5" | python -m json.tool
+```
+
+Reconnect test: `docker compose restart mediamtx`, then watch `/health/cam1` go
+RECONNECTING -> RUNNING.
 
 ## Demo: run the full pipeline on a video
 

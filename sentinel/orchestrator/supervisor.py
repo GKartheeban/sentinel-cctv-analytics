@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from sentinel.camera_worker import run_camera
 from sentinel.config.models import EngineConfig
 from sentinel.orchestrator import workers
 from sentinel.orchestrator.backoff import Backoff, RestartBreaker
@@ -79,10 +80,18 @@ class Supervisor:
             target=workers.run_api,
             args=(s.api_host, s.api_port, self.config_path, s.data_dir),
         )
+        n_cams = max(1, len(self.config.cameras))
+        cam_settings = {
+            "data_dir": s.data_dir,
+            "db_path": s.db_path,
+            "model_path": s.model_path,
+            # share the CPU fairly: each camera's ONNX session gets its slice of the cores
+            "threads_per_camera": max(1, (os.cpu_count() or 2) // n_cams),
+        }
         for cam in self.config.cameras:
             name = f"camera:{cam.camera_id}"
             self.children[name] = Managed(
-                name=name, target=workers.run_camera, args=(cam.model_dump(mode="json"),)
+                name=name, target=run_camera, args=(cam.model_dump(mode="json"), cam_settings)
             )
         # TODO(day 2): inference service, event sink, clip recorder
 
