@@ -11,6 +11,7 @@ import json
 import logging
 import multiprocessing as mp
 import os
+import queue
 import signal
 import time
 from dataclasses import dataclass, field
@@ -18,7 +19,10 @@ from pathlib import Path
 from typing import Any, Callable
 
 from sentinel.camera_worker import run_camera
-from sentinel.config.models import EngineConfig
+from pydantic import ValidationError
+
+from sentinel.config.loader import save_config
+from sentinel.config.models import CameraConfig, EngineConfig
 from sentinel.orchestrator import workers
 from sentinel.orchestrator.backoff import Backoff, RestartBreaker
 
@@ -52,6 +56,17 @@ class Supervisor:
         self.children: dict[str, Managed] = {}
         self.stopping = False
         Path(self.settings.data_dir).mkdir(parents=True, exist_ok=True)
+        # Control channel: the API sends commands here and waits for the reply.
+        self.cmd_q = CTX.Queue()
+        self.resp_q = CTX.Queue()
+        n_cams = max(1, len(config.cameras))
+        self.cam_settings = {
+            "data_dir": self.settings.data_dir,
+            "db_path": self.settings.db_path,
+            "model_path": self.settings.model_path,
+            # share the CPU fairly: each camera's ONNX session gets its slice of the cores
+            "threads_per_camera": max(1, (os.cpu_count() or 2) // n_cams),
+        }
 
     # ---- lifecycle -------------------------------------------------------
     def run(self) -> None:
@@ -66,7 +81,7 @@ class Supervisor:
             now = time.monotonic()
             for m in self.children.values():
                 self._check(m, now)
-            # TODO(day 2): self.handle_commands() for add/remove camera from the API
+            self._handle_commands()
             # TODO(day 3): self.degrade.tick(self.metrics())
             self._write_health()
             time.sleep(0.5)
@@ -78,22 +93,68 @@ class Supervisor:
         self.children["api"] = Managed(
             name="api",
             target=workers.run_api,
-            args=(s.api_host, s.api_port, self.config_path, s.data_dir),
+            args=(s.api_host, s.api_port, self.config_path, s.data_dir, self.cmd_q, self.resp_q),
         )
-        n_cams = max(1, len(self.config.cameras))
-        cam_settings = {
-            "data_dir": s.data_dir,
-            "db_path": s.db_path,
-            "model_path": s.model_path,
-            # share the CPU fairly: each camera's ONNX session gets its slice of the cores
-            "threads_per_camera": max(1, (os.cpu_count() or 2) // n_cams),
-        }
         for cam in self.config.cameras:
-            name = f"camera:{cam.camera_id}"
-            self.children[name] = Managed(
-                name=name, target=run_camera, args=(cam.model_dump(mode="json"), cam_settings)
-            )
-        # TODO(day 2): inference service, event sink, clip recorder
+            m = self._camera_child(cam)
+            self.children[m.name] = m
+
+    def _camera_child(self, cam: CameraConfig) -> Managed:
+        name = f"camera:{cam.camera_id}"
+        return Managed(name=name, target=run_camera, args=(cam.model_dump(mode="json"), self.cam_settings))
+
+    # ---- control commands from the API ------------------------------------
+    def _handle_commands(self) -> None:
+        while True:
+            try:
+                cmd = self.cmd_q.get_nowait()
+            except queue.Empty:
+                return
+            reply = self.handle_command(cmd)
+            self.resp_q.put(reply)
+
+    def handle_command(self, cmd: dict) -> dict:
+        """add_camera / remove_camera. Config is saved first, then the worker is started or
+        stopped, so what is running always matches what is on disk after a restart."""
+        rid, op = cmd.get("id"), cmd.get("op")
+        try:
+            if op == "add_camera":
+                cam = CameraConfig.model_validate(cmd.get("camera") or {})
+                if any(c.camera_id == cam.camera_id for c in self.config.cameras):
+                    return {"id": rid, "ok": False, "code": 409, "error": f"camera {cam.camera_id!r} already exists"}
+                new_cfg = EngineConfig.model_validate(
+                    {**self.config.model_dump(mode="json"),
+                     "cameras": [*(c.model_dump(mode="json") for c in self.config.cameras),
+                                 cam.model_dump(mode="json")]})
+                save_config(new_cfg, self.config_path)
+                self.config = new_cfg
+                m = self._camera_child(cam)
+                self.children[m.name] = m
+                self._start(m)
+                log.info("camera %s added via API", cam.camera_id)
+                return {"id": rid, "ok": True, "code": 201, "camera": cam.model_dump(mode="json")}
+
+            if op == "remove_camera":
+                cid = cmd.get("camera_id")
+                name = f"camera:{cid}"
+                if name not in self.children:
+                    return {"id": rid, "ok": False, "code": 404, "error": f"unknown camera {cid!r}"}
+                new_cfg = self.config.model_copy(
+                    update={"cameras": [c for c in self.config.cameras if c.camera_id != cid]})
+                save_config(new_cfg, self.config_path)
+                self.config = new_cfg
+                m = self.children.pop(name)
+                self._kill(m)
+                (Path(self.settings.data_dir) / "status" / f"{cid}.json").unlink(missing_ok=True)
+                log.info("camera %s removed via API", cid)
+                return {"id": rid, "ok": True, "code": 200, "camera_id": cid}
+
+            return {"id": rid, "ok": False, "code": 400, "error": f"unknown command {op!r}"}
+        except ValidationError as exc:
+            return {"id": rid, "ok": False, "code": 422, "error": exc.errors(include_url=False)}
+        except Exception as exc:  # e.g. config file not writable: report, keep running
+            log.exception("command %s failed", op)
+            return {"id": rid, "ok": False, "code": 500, "error": f"{type(exc).__name__}: {exc}"}
 
     # ---- supervision -----------------------------------------------------
     def _start(self, m: Managed) -> None:

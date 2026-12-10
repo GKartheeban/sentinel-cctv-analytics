@@ -20,17 +20,23 @@ def _heartbeat_thread(heartbeat, period: float = 1.0) -> None:
     threading.Thread(target=beat, name="heartbeat", daemon=True).start()
 
 
-def run_api(host: str, port: int, config_path: str, data_dir: str, heartbeat) -> None:
-    """FastAPI under Uvicorn, as a supervised child (design option A)."""
+def run_api(host: str, port: int, config_path: str, data_dir: str, cmd_q, resp_q, heartbeat) -> None:
+    """FastAPI under Uvicorn, as a supervised child (design option A).
+
+    cmd_q / resp_q are the control channel to the Orchestrator (add/remove camera).
+    """
     import os
 
-    import uvicorn
-
-    logging.basicConfig(level=logging.INFO)
     os.environ["SENTINEL_CONFIG"] = config_path
     os.environ["SENTINEL_DATA_DIR"] = data_dir
+    import uvicorn
+
+    from sentinel.api import main
+
+    logging.basicConfig(level=logging.INFO)
+    main.set_control(cmd_q, resp_q)
     _heartbeat_thread(heartbeat)
-    uvicorn.run("sentinel.api.main:app", host=host, port=port, log_level="info")
+    uvicorn.run(main.app, host=host, port=port, log_level="info")
 
 
 def run_camera(camera: dict, settings: dict, heartbeat) -> None:

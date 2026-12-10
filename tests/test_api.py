@@ -61,3 +61,65 @@ def test_single_event_and_missing_snapshot(client):
     eid = client.get("/events").json()["events"][0]["event_id"]
     assert client.get(f"/events/{eid}").json()["event_id"] == eid
     assert client.get(f"/events/{eid}/snapshot").status_code == 404  # no snapshot written in this test
+
+
+# ---- camera add / remove through a fake Orchestrator ---------------------------
+import queue as _queue  # noqa: E402
+import threading as _threading  # noqa: E402
+
+
+@pytest.fixture()
+def control():
+    cmd_q, resp_q = _queue.Queue(), _queue.Queue()
+    seen = []
+
+    def fake_orchestrator():
+        while True:
+            cmd = cmd_q.get()
+            if cmd is None:
+                return
+            seen.append(cmd)
+            if cmd["op"] == "add_camera":
+                if cmd["camera"]["camera_id"] == "cam1":
+                    resp_q.put({"id": cmd["id"], "ok": False, "code": 409, "error": "exists"})
+                else:
+                    resp_q.put({"id": cmd["id"], "ok": True, "code": 201, "camera": cmd["camera"]})
+            elif cmd["op"] == "remove_camera":
+                ok = cmd["camera_id"] == "cam1"
+                resp_q.put({"id": cmd["id"], "ok": ok, "code": 200 if ok else 404, "error": "unknown"})
+
+    t = _threading.Thread(target=fake_orchestrator, daemon=True)
+    t.start()
+    main.set_control(cmd_q, resp_q)
+    yield seen
+    cmd_q.put(None)
+    main.set_control(None, None)
+
+
+def test_add_camera(client, control):
+    body = {"camera_id": "cam3", "source": "rtsp://x/cam3",
+            "rules": [{"id": "door", "type": "line_crossing", "line": [[0, 1], [5, 1]]}]}
+    r = client.post("/cameras", json=body)
+    assert r.status_code == 201 and r.json()["added"] == "cam3"
+    assert control[-1]["op"] == "add_camera"
+
+
+def test_add_camera_validation_and_conflict(client, control):
+    assert client.post("/cameras", json={"camera_id": "bad id!", "source": "x"}).status_code == 422
+    assert client.post("/cameras", json={"camera_id": "cam1", "source": "x"}).status_code == 409
+
+
+def test_remove_camera(client, control):
+    assert client.delete("/cameras/cam1").json() == {"removed": "cam1"}
+    assert client.delete("/cameras/nope").status_code == 404
+
+
+def test_camera_commands_without_orchestrator_are_503(client):
+    main.set_control(None, None)
+    assert client.delete("/cameras/cam1").status_code == 503
+
+
+def test_clip_not_ready_is_404(client):
+    eid = client.get("/events").json()["events"][0]["event_id"]
+    r = client.get(f"/events/{eid}/clip")
+    assert r.status_code == 404 and "clip_status" in r.json()["detail"]

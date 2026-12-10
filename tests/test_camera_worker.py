@@ -109,3 +109,34 @@ def test_backoff_resets_after_a_good_connection(tmp_path):
     runner, _ = make_runner(tmp_path, [FailingSource(), FailingSource(), ListSource(0.0, 3)], [400] * 3)
     runner.run(max_attempts=3)
     assert runner.backoff.attempt == 1  # reset on the first frame, then one more failure at stream end
+
+
+def test_intrusion_event_gets_a_real_clip(tmp_path):
+    import shutil
+
+    import pytest
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    cam = CameraConfig(
+        camera_id="cam1", source="rtsp://mediamtx:8554/cam1", analysis_fps=10, classes=["person"],
+        rules=[{"id": "yard", "type": "zone_intrusion", "polygon": [[100, 100], [700, 100], [700, 500], [100, 500]],
+                "min_dwell_s": 0.5, "min_conf": 0.4, "save_clip": True}],
+    )
+    r = CameraRunner(
+        cam, data_dir=str(tmp_path), db_path=str(tmp_path / "events.db"),
+        source_factory=lambda: ListSource(0.0, 120),  # 12 s; the person is inside from 3 s
+        detector=FakeDetector(), tracker_factory=lambda: ScriptedTracker([50] * 30 + [400] * 90),
+        backoff=Backoff(base=0.01, cap=0.01, jitter=0), sleep=lambda s: None,
+    )
+    r.run(max_attempts=1)
+    r.clips.close()  # wait for the background encode
+    rows = query_events(connect(str(tmp_path / "events.db"), readonly=True), event_type="zone_intrusion")
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["clip_status"] == "ready"
+    assert row["clip_path"].endswith(".mp4")
+    from pathlib import Path
+
+    assert Path(row["clip_path"]).stat().st_size > 0
+    assert status(tmp_path)["clips_ready"] == 1

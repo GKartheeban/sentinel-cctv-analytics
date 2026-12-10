@@ -8,6 +8,10 @@ from __future__ import annotations
 
 import json
 import os
+import queue
+import threading
+import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -16,6 +20,7 @@ from fastapi.responses import FileResponse
 
 from sentinel import __version__
 from sentinel.config.loader import load_config
+from sentinel.config.models import CameraConfig
 from sentinel.storage.db import connect, get_event, query_events
 
 app = FastAPI(title="Sentinel CCTV Analytics", version=__version__)
@@ -23,6 +28,38 @@ app = FastAPI(title="Sentinel CCTV Analytics", version=__version__)
 DATA_DIR = Path(os.environ.get("SENTINEL_DATA_DIR", "/data"))
 CONFIG_PATH = os.environ.get("SENTINEL_CONFIG", "configs/cameras.yaml")
 STALE_STATUS_S = 15.0  # a status file older than this means the worker isn't updating it
+COMMAND_TIMEOUT_S = 10.0
+
+# Control channel to the Orchestrator, set by the process entry point (workers.run_api).
+_control: dict = {"cmd": None, "resp": None}
+_control_lock = threading.Lock()  # one command at a time; camera changes are rare
+
+
+def set_control(cmd_q, resp_q) -> None:
+    _control["cmd"], _control["resp"] = cmd_q, resp_q
+
+
+def _send(command: dict) -> dict:
+    """Send a command to the Orchestrator and wait for the reply with the same id."""
+    if _control["cmd"] is None:
+        raise HTTPException(503, "control channel to the Orchestrator is not available")
+    with _control_lock:
+        rid = uuid.uuid4().hex
+        _control["cmd"].put({**command, "id": rid})
+        deadline = time.monotonic() + COMMAND_TIMEOUT_S
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise HTTPException(504, "Orchestrator did not answer in time")
+            try:
+                reply = _control["resp"].get(timeout=left)
+            except queue.Empty:
+                raise HTTPException(504, "Orchestrator did not answer in time")
+            if reply.get("id") == rid:  # ignore stale replies from an earlier, timed-out request
+                break
+    if not reply.get("ok"):
+        raise HTTPException(reply.get("code", 500), reply.get("error", "command failed"))
+    return reply
 
 
 def _read_json(path: Path) -> dict | None:
@@ -39,10 +76,8 @@ def _health_snapshot() -> dict:
 def _camera_status(camera_id: str) -> dict | None:
     st = _read_json(DATA_DIR / "status" / f"{camera_id}.json")
     if st and st.get("updated_at"):
-        import time
-
         st["status_age_s"] = round(time.time() - st["updated_at"], 1)
-        if st["status_age_s"] > STALE_STATUS_S:
+        if st["status_age_s"] > STALE_STATUS_S and st.get("state") != "FINISHED":
             st["state"] = "STALE"
     return st
 
@@ -100,6 +135,20 @@ def list_cameras() -> list[dict]:
              "rules": [{"id": r.id, "type": r.type} for r in c.rules]} for c in cfg.cameras]
 
 
+@app.post("/cameras", status_code=201)
+def add_camera(camera: CameraConfig) -> dict:
+    """Add a camera at runtime. The Orchestrator saves cameras.yaml and starts its worker."""
+    reply = _send({"op": "add_camera", "camera": camera.model_dump(mode="json")})
+    return {"added": reply["camera"]["camera_id"], "camera": reply["camera"]}
+
+
+@app.delete("/cameras/{camera_id}")
+def remove_camera(camera_id: str) -> dict:
+    """Stop a camera's worker and remove it from cameras.yaml. Its stored events are kept."""
+    _send({"op": "remove_camera", "camera_id": camera_id})
+    return {"removed": camera_id}
+
+
 # ---- events -----------------------------------------------------------------
 @app.get("/events")
 def list_events(
@@ -145,5 +194,10 @@ def event_snapshot(event_id: str):
     return FileResponse(snap, media_type="image/jpeg")
 
 
-# TODO(day 2, next): POST /cameras, DELETE /cameras/{id} via the Orchestrator's control queue
-# TODO(day 2, next): GET /events/{id}/clip once the clip recorder lands; GET /metrics
+@app.get("/events/{event_id}/clip")
+def event_clip(event_id: str):
+    ev = one_event(event_id)
+    status, clip = ev.get("clip_status"), ev.get("clip_path")
+    if status != "ready" or not clip or not Path(clip).exists():
+        raise HTTPException(404, f"clip not available (clip_status={status})")
+    return FileResponse(clip, media_type="video/mp4", filename=f"{event_id}.mp4")

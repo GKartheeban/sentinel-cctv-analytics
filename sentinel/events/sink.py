@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import sqlite3
+import threading
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -51,6 +52,7 @@ class EventSink:
         self._conn: sqlite3.Connection | None = None
         self.written = 0
         self.spooled = 0
+        self._lock = threading.Lock()  # the clip encoder thread also updates rows
 
     # ---- connection ------------------------------------------------------
     def _db(self) -> sqlite3.Connection:
@@ -69,6 +71,27 @@ class EventSink:
     # ---- public ----------------------------------------------------------
     def write(self, event: Event) -> bool:
         """Store one event. Returns True if it reached SQLite, False if spooled."""
+        with self._lock:
+            return self._write(event)
+
+    def update_clip(self, event_id: str, status: str, clip_path: str | None) -> bool:
+        """Record the outcome of a clip (ready / failed / skipped) on an event row."""
+        with self._lock:
+            for attempt in range(RETRIES):
+                try:
+                    with self._db() as db:
+                        cur = db.execute("UPDATE events SET clip_status = ?, clip_path = ? WHERE event_id = ?",
+                                         (status, clip_path, event_id))
+                    if cur.rowcount == 0:
+                        log.warning("clip update for %s matched no row (event may be spooled)", event_id)
+                    return cur.rowcount > 0
+                except (sqlite3.Error, OSError) as exc:
+                    log.warning("clip update failed (attempt %d/%d): %s", attempt + 1, RETRIES, exc)
+                    self._drop_conn()
+                    time.sleep(0.05 * (2 ** attempt))
+            return False
+
+    def _write(self, event: Event) -> bool:
         for attempt in range(RETRIES):
             try:
                 db = self._db()

@@ -4,11 +4,10 @@ Reads camera streams (RTSP or video files), detects and tracks people and
 vehicles, applies per-camera rules from YAML (zone intrusion, line crossing,
 loitering), and emits events through a REST API.
 
-> Status: **day 2, step 2**. The live stack works end to end: camera workers pull
-> RTSP from MediaMTX, run YOLO11n + ByteTrack + the three rules, reconnect with
-> backoff when the stream drops, and store events in SQLite with snapshots. The API
-> serves health per camera and events with filters. Clips, cross-camera batching
-> and load shedding are next.
+> Status: **step 3**. Live RTSP analysis with reconnect, SQLite events with
+> snapshots, 10 s H.264 clips for intrusion events, and cameras added or removed
+> at runtime through the API (the Orchestrator starts/stops workers and saves
+> cameras.yaml). Benchmarks, batching and load shedding are next.
 
 ## Quick start
 
@@ -36,6 +35,18 @@ docker compose up --build -d
 docker compose logs -f engine | grep -E "EVENT|stream|reconnect"
 curl -s localhost:8000/health | python -m json.tool
 curl -s "localhost:8000/events?camera_id=cam1&limit=5" | python -m json.tool
+```
+
+Intrusion clips (5 s before + 5 s after): `curl -s -o clip.mp4 localhost:8000/events/<event_id>/clip`
+(only for `zone_intrusion` events; check `clip_status` is `ready`).
+
+Add and remove a camera at runtime:
+
+```bash
+curl -s -X POST localhost:8000/cameras -H "Content-Type: application/json" \
+  -d '{"camera_id": "cam3", "source": "rtsp://mediamtx:8554/cam1", "analysis_fps": 2,
+       "rules": [{"id": "door", "type": "line_crossing", "line": [[384,120],[384,570]]}]}'
+curl -s -X DELETE localhost:8000/cameras/cam3
 ```
 
 Reconnect test: `docker compose restart mediamtx`, then watch `/health/cam1` go

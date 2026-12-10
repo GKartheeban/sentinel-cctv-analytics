@@ -50,6 +50,7 @@ class CameraStatus:
             "camera_id": camera_id, "state": "STARTING", "fps": 0.0, "last_frame_time": None,
             "frames": 0, "events": 0, "reconnects": 0, "last_error": None,
             "next_retry_in_s": None, "spooled_events": 0, "detector_device": None,
+            "clips_ready": 0, "clips_failed": 0, "clips_skipped": 0,
         }
         self._last_write = 0.0
 
@@ -89,6 +90,13 @@ class CameraRunner:
         self.pipeline = CameraPipeline(cam, tracker_factory())
         self.sink = EventSink(db_path, str(Path(data_dir) / "spool" / cam.camera_id))
         self.status = CameraStatus(cam.camera_id, data_dir)
+        # Intrusion rules that want a clip; only cameras with one pay for annotating + JPEG-encoding frames.
+        self.clip_rules = {r.id for r in cam.rules if r.type == "zone_intrusion" and getattr(r, "save_clip", False)}
+        self.clips = None
+        if self.clip_rules:
+            from sentinel.events.clips import ClipRecorder
+
+            self.clips = ClipRecorder(self.media_dir, on_done=self._clip_done)
         self.backoff = backoff or Backoff(base=1.0, cap=30.0, jitter=0.2)
         self.sleep = sleep
         self.last_progress = time.monotonic()
@@ -120,7 +128,11 @@ class CameraRunner:
             self.status.update(force=True, state="CONNECTING", next_retry_in_s=None)
             log.info("connecting to %s", self.cam.source)
             try:
-                ended = self._consume(self.source_factory())
+                try:
+                    ended = self._consume(self.source_factory())
+                finally:
+                    if self.clips:
+                        self.clips.flush()  # stream ended or broke: keep the partial clips
                 if ended and not self.cam.source.startswith(("rtsp://", "rtsps://", "http")):
                     if not self.cam.loop:
                         self.status.update(force=True, state="FINISHED")
@@ -162,6 +174,12 @@ class CameraRunner:
         tracks, events = self.pipeline.process(det, frame.t)
         self.last_frame_mono = frame.t.mono_ts
 
+        if self.clips is not None:
+            self.clips.add_frame(self._annotate(frame.image, tracks, events), frame.t.mono_ts)
+            for e in events:
+                if e.event_type == "zone_intrusion" and e.zone_or_line in self.clip_rules:
+                    e.clip_path = self.clips.start(e, frame.t.mono_ts)  # stored as clip_status=pending
+
         for e in events:
             self._store(e, frame.image, tracks)
 
@@ -188,6 +206,23 @@ class CameraRunner:
         extra = ", ".join(f"{k}={v}" for k, v in event.extra.items())
         log.info("EVENT %s %s track #%d (%s) %s", event.event_type, event.zone_or_line,
                  event.track_id, event.object_class, extra)
+
+    def _annotate(self, image, tracks, events):
+        from sentinel.viz import draw_header, draw_rules, draw_tracks, event_alert_map
+
+        img = image.copy()
+        draw_rules(img, self.cam, self.pipeline.line_counts())
+        draw_tracks(img, tracks, event_alert_map(events))
+        draw_header(img, f"{self.cam.camera_id}  {time.strftime('%Y-%m-%d %H:%M:%S')}  tracks={len(tracks)}")
+        return img
+
+    def _clip_done(self, event_id: str, status: str, path: str | None) -> None:
+        """Runs on the encoder thread when a clip is ready, failed or skipped."""
+        self.sink.update_clip(event_id, status, path)
+        key = f"clips_{status}"
+        if key in self.status.data:
+            self.status.update(force=True, **{key: self.status.data[key] + 1})
+        log.info("CLIP %s %s %s", status, event_id, path or "")
 
     def _sleep_with_progress(self, seconds: float) -> None:
         end = time.monotonic() + seconds
