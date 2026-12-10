@@ -1,0 +1,85 @@
+# Sentinel camera config. Coordinates are in source-video pixels.
+# Validated at start-up; an invalid file stops the engine with a clear error.
+
+engine:
+  data_dir: /data
+  db_path: /data/events.db
+  model_path: models/yolo11n.onnx
+  api_port: 8000
+  max_batch: 4          # 8 on GPU
+  batch_deadline_ms: 25
+
+cameras:
+  # cam1 streams data/clips/cam1.mp4: a campus scene (appears to be PETS 2009 S2.L1,
+  # view 001, 768x576). Rules below are drawn for that scene; view a frame with a
+  # coordinate grid via `python -m sentinel.demo ... --grid out/grid.jpg` to adjust.
+  - camera_id: cam1
+    source: rtsp://mediamtx:8554/cam1
+    timezone: Asia/Kolkata
+    priority: 1
+    analysis_fps: 8
+    classes: [person, bicycle, car, motorcycle, bus, truck]
+    min_box_height_px: 30
+    rules:
+      # Front lawn: people are not supposed to walk on the grass.
+      # Edge follows the road and the paved walkway, so the pavement is not included.
+      - id: keep_off_grass
+        type: zone_intrusion
+        polygon: [[0, 251], [318, 285], [381, 304], [768, 488], [768, 576], [0, 576]]
+        classes: [person]
+        min_dwell_s: 0.5
+        min_conf: 0.4
+        save_clip: true
+        # time_window: {start: "22:00", end: "06:00"}   # enable for after-hours only
+
+      # Vertical line across the paved walkway: counts walking direction.
+      # A is the top end, B the bottom end. Facing A->B, "left" is the screen's right,
+      # so in_side: left counts people moving towards the right of the screen as IN.
+      - id: walkway_line
+        type: line_crossing
+        line: [[556, 205], [556, 372]]
+        in_side: left
+        in_label: "L->R"
+        out_label: "R->L"
+        classes: [person, bicycle]
+
+      # People lingering on the paved area.
+      - id: plaza_loiter
+        type: loitering
+        polygon: [[420, 200], [700, 200], [700, 450], [420, 450]]
+        classes: [person]
+        threshold_s: 6
+        gap_grace_s: 2
+
+  # cam2 streams data/clips/cam2.mp4: OpenCV's "vtest" pedestrian plaza sample
+  # (768x576, Apache 2.0). If the file is missing, the streamer sends a test pattern.
+  - camera_id: cam2
+    source: rtsp://mediamtx:8554/cam2
+    timezone: Asia/Kolkata
+    priority: 2
+    analysis_fps: 4
+    classes: [person]
+    min_box_height_px: 30
+    rules:
+      - id: restricted_corner
+        type: zone_intrusion
+        polygon: [[60, 330], [330, 330], [330, 560], [60, 560]]
+        classes: [person]
+        min_dwell_s: 0.5
+        min_conf: 0.4
+        save_clip: true
+
+      - id: plaza_line
+        type: line_crossing
+        line: [[384, 120], [384, 570]]
+        in_side: left
+        in_label: "L->R"
+        out_label: "R->L"
+        classes: [person]
+
+      - id: centre_loiter
+        type: loitering
+        polygon: [[420, 200], [700, 200], [700, 450], [420, 450]]
+        classes: [person]
+        threshold_s: 8
+        gap_grace_s: 2

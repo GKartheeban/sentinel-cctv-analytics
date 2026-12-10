@@ -1,0 +1,49 @@
+name: sentinel
+
+services:
+  # RTSP server: the simulated cameras publish here, the engine pulls from here.
+  mediamtx:
+    image: bluenviron/mediamtx:latest
+    ports:
+      - "8554:8554"
+    restart: unless-stopped
+
+  # Simulated cameras: loops data/clips/<cam>.mp4, or a test pattern if missing.
+  streamer:
+    build:
+      context: .
+      dockerfile: docker/streamer.Dockerfile
+    environment:
+      RTSP_HOST: "mediamtx:8554"
+      CAMERAS: "cam1 cam2"
+    volumes:
+      - ./data/clips:/clips:ro
+    depends_on:
+      - mediamtx
+    restart: unless-stopped
+
+  # Orchestrator + camera workers + inference + API, all in one supervised container.
+  engine:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./configs:/app/configs   # API camera changes persist to cameras.yaml
+      - sentinel-data:/data      # events.db, snapshots, clips, health.json
+    depends_on:
+      - mediamtx
+    shm_size: 512m               # shared-memory frame rings
+    mem_limit: 3g
+    restart: unless-stopped      # restarts the container if the Orchestrator exits
+    healthcheck:
+      # Marks the container unhealthy in `docker ps`. Note: Docker itself does not
+      # restart on "unhealthy"; the Orchestrator heals children, and a dead
+      # Orchestrator exits the container, which the restart policy covers.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  sentinel-data:

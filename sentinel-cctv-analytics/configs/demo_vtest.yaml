@@ -1,0 +1,34 @@
+# Demo config for OpenCV's sample clip vtest.avi (768x576, pedestrians on a plaza).
+# Coordinates are a first guess: run the demo with --grid to see the frame with
+# a coordinate grid, then adjust polygons/lines to the scene.
+
+engine:
+  data_dir: ./out/data
+
+cameras:
+  - camera_id: vtest
+    source: data/clips/vtest.mp4
+    timezone: Asia/Kolkata
+    analysis_fps: 10
+    classes: [person]
+    min_box_height_px: 30
+    rules:
+      - id: restricted_area
+        type: zone_intrusion
+        polygon: [[60, 330], [330, 330], [330, 560], [60, 560]]
+        classes: [person]
+        min_dwell_s: 0.5
+        min_conf: 0.4
+
+      - id: center_line
+        type: line_crossing
+        line: [[384, 120], [384, 570]]
+        in_side: left   # line runs top->bottom: facing A->B, left = screen-right, so walking right counts IN
+        classes: [person]
+
+      - id: plaza_loiter
+        type: loitering
+        polygon: [[420, 200], [700, 200], [700, 450], [420, 450]]
+        classes: [person]
+        threshold_s: 6
+        gap_grace_s: 2
