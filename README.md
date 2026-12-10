@@ -27,6 +27,13 @@ ffprobe rtsp://localhost:8554/cam1   # the simulated camera stream
 Without clips, each simulated camera streams a test pattern. To use real
 footage, put `cam1.mp4` / `cam2.mp4` in `data/clips/`.
 
+## Live dashboard
+
+Open **http://localhost:8000/dashboard** (in Codespaces: Ports tab → port 8000 → globe
+icon, then add `/dashboard`). It shows each camera's live annotated video (MJPEG),
+its state, FPS and reconnects, and a rolling event feed with snapshot and clip links.
+Single camera stream: `/live/<camera_id>/stream`; still frame: `/live/<camera_id>.jpg`.
+
 ## Live: events from the RTSP streams
 
 ```bash

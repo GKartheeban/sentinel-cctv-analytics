@@ -28,7 +28,8 @@ def save_snapshot(
 ) -> str:
     img = image.copy()
     draw_rules(img, cam_cfg, line_counts)
-    label = event.event_type if event.event_type != "line_crossing" else event.extra.get("direction", "line")
+    label = event.event_type if event.event_type != "line_crossing" else event.extra.get(
+        "label", event.extra.get("direction", "line"))
     draw_tracks(img, tracks, {event.track_id: label})
     ts = datetime.fromtimestamp(event.timestamp, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     draw_header(img, f"{event.camera_id}  {event.event_type}  {event.zone_or_line}  track #{event.track_id}  {ts}")

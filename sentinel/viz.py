@@ -43,7 +43,7 @@ def draw_rules(img: np.ndarray, cam_cfg, line_counts: dict) -> None:
             (ax, ay), (bx, by) = r.line
             cv2.line(img, (int(ax), int(ay)), (int(bx), int(by)), LINE_COLOR, 3, cv2.LINE_AA)
             c = line_counts.get(r.id, {"in": 0, "out": 0})
-            _label(img, f"{r.id}  IN {c['in']}  OUT {c['out']}", (ax, ay - 4), LINE_COLOR, 0.55)
+            _label(img, f"{r.id}  {r.in_label} {c['in']}  {r.out_label} {c['out']}", (ax, ay - 4), LINE_COLOR, 0.55)
     cv2.addWeighted(overlay, 0.18, img, 0.82, 0, dst=img)
 
 
@@ -81,4 +81,5 @@ def draw_grid(img: np.ndarray, step: int = 50) -> np.ndarray:
 
 
 def event_alert_map(events: list[Event]) -> dict[int, str]:
-    return {e.track_id: e.event_type if e.event_type != "line_crossing" else e.extra["direction"] for e in events}
+    return {e.track_id: e.event_type if e.event_type != "line_crossing"
+            else e.extra.get("label", e.extra["direction"]) for e in events}

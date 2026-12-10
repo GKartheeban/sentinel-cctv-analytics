@@ -140,3 +140,14 @@ def test_intrusion_event_gets_a_real_clip(tmp_path):
 
     assert Path(row["clip_path"]).stat().st_size > 0
     assert status(tmp_path)["clips_ready"] == 1
+
+
+def test_worker_publishes_live_frame(tmp_path):
+    import cv2
+
+    runner, _ = make_runner(tmp_path, [ListSource(0.0, 5)], [400] * 5)
+    runner.run(max_attempts=1)
+    live = tmp_path / "live" / "cam1.jpg"
+    assert live.exists()
+    img = cv2.imread(str(live))
+    assert img is not None and img.shape == (576, 768, 3)

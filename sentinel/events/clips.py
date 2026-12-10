@@ -99,9 +99,12 @@ class ClipRecorder:
     # ---- called from the camera loop -------------------------------------------
     def add_frame(self, annotated: np.ndarray, mono_ts: float) -> None:
         ok, buf = cv2.imencode(".jpg", annotated, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
-        if not ok:
-            return
-        item = (mono_ts, buf.tobytes())
+        if ok:
+            self.add_jpeg(buf.tobytes(), mono_ts)
+
+    def add_jpeg(self, jpeg: bytes, mono_ts: float) -> None:
+        """Same as add_frame, for a frame the caller already encoded (shared with the live view)."""
+        item = (mono_ts, jpeg)
         self.ring.append(item)
         while self.ring and self.ring[0][0] < mono_ts - self.pre_s:
             self.ring.popleft()

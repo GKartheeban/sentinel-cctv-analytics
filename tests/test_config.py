@@ -47,3 +47,14 @@ def test_save_then_load_round_trip(tmp_path):
     out = tmp_path / "cameras.yaml"
     save_config(cfg, out)
     assert load_config(out) == cfg
+
+
+def test_save_keeps_file_permissions(tmp_path):
+    import os
+    import stat
+
+    out = tmp_path / "cameras.yaml"
+    out.write_text("cameras: []\n")
+    os.chmod(out, 0o644)
+    save_config(load_config(ROOT / "configs" / "cameras.yaml"), out)
+    assert stat.S_IMODE(out.stat().st_mode) == 0o644  # not the temp file's 0600

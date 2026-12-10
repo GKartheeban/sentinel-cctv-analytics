@@ -88,3 +88,29 @@ def test_random_paths_net_count_matches_net_displacement():
         start_in = ys[0] < 300
         end_in = ys[-1] < 300
         assert rule.count_in - rule.count_out == int(end_in) - int(start_in), (trial, ys)
+
+
+def test_labels_on_cam1_walkway_line():
+    """cam1's vertical walkway line: walking towards screen-right is 'L->R', back is 'R->L'."""
+    from pathlib import Path
+
+    from sentinel.config.loader import load_config
+
+    cfg = load_config(Path(__file__).resolve().parents[2] / "configs" / "cameras.yaml")
+    line_cfg = next(r for r in cfg.cameras[0].rules if r.id == "walkway_line")
+    rule = LineCrossing(line_cfg, "cam1")
+    x0 = line_cfg.line[0][0]
+    y = (line_cfg.line[0][1] + line_cfg.line[1][1]) / 2
+    events = run(rule, [
+        (0.0, [track(1, (x0 - 60, y))]),
+        (1.0, [track(1, (x0 + 60, y))]),   # moved to the right of the screen
+        (5.0, [track(1, (x0 - 60, y))]),   # and back
+    ])
+    assert [e.extra["label"] for e in events] == ["L->R", "R->L"]
+    assert events[0].extra["in_label"] == "L->R" and events[1].extra["count_out"] == 1
+
+
+def test_default_labels_are_in_and_out():
+    rule = make()
+    events = run(rule, [(0.0, [track(1, BELOW)]), (1.0, [track(1, ABOVE)])])
+    assert events[0].extra["label"] == "IN"

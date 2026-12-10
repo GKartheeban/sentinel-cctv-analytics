@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response, StreamingResponse
 
 from sentinel import __version__
 from sentinel.config.loader import load_config
@@ -101,6 +101,60 @@ def _parse_time(value: str | None) -> float | None:
         return datetime.fromisoformat(value).timestamp()
     except ValueError:
         raise HTTPException(422, f"bad time {value!r}: use epoch seconds or ISO 8601")
+
+
+DASHBOARD_HTML = (Path(__file__).parent / "dashboard.html").read_text(encoding="utf-8")
+
+
+# ---- live view ----------------------------------------------------------------
+@app.get("/", include_in_schema=False)
+def root():
+    return RedirectResponse("dashboard")
+
+
+@app.get("/dashboard", response_class=HTMLResponse)
+def dashboard() -> str:
+    """Live annotated video for every camera, camera health, and a rolling event feed."""
+    return DASHBOARD_HTML
+
+
+def _live_path(camera_id: str) -> Path:
+    if "/" in camera_id or ".." in camera_id:
+        raise HTTPException(400, "bad camera id")
+    return DATA_DIR / "live" / f"{camera_id}.jpg"
+
+
+@app.get("/live/{camera_id}.jpg")
+def live_frame(camera_id: str):
+    """The newest annotated frame, as a still image."""
+    path = _live_path(camera_id)
+    if not path.exists():
+        raise HTTPException(404, f"no live frame for {camera_id!r} yet")
+    return Response(path.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+def _mjpeg(path: Path, poll_s: float = 0.05):
+    """Yield each new frame as one part of a multipart/x-mixed-replace (MJPEG) stream."""
+    last = None
+    while True:
+        try:
+            mtime = path.stat().st_mtime_ns
+            if mtime != last:
+                data = path.read_bytes()
+                last = mtime
+                yield (b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                       + str(len(data)).encode() + b"\r\n\r\n" + data + b"\r\n")
+        except FileNotFoundError:
+            pass
+        time.sleep(poll_s)
+
+
+@app.get("/live/{camera_id}/stream")
+def live_stream(camera_id: str):
+    """Live annotated video as MJPEG: open in a browser or use as an <img> source."""
+    path = _live_path(camera_id)
+    return StreamingResponse(_mjpeg(path), media_type="multipart/x-mixed-replace; boundary=frame",
+                             headers={"Cache-Control": "no-store"})
 
 
 # ---- health -----------------------------------------------------------------

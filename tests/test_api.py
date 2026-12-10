@@ -123,3 +123,13 @@ def test_clip_not_ready_is_404(client):
     eid = client.get("/events").json()["events"][0]["event_id"]
     r = client.get(f"/events/{eid}/clip")
     assert r.status_code == 404 and "clip_status" in r.json()["detail"]
+
+
+def test_dashboard_and_live_endpoints(client, tmp_path):
+    assert "Sentinel" in client.get("/dashboard").text
+    assert client.get("/live/cam1.jpg").status_code == 404  # no frame yet
+    (tmp_path / "live").mkdir()
+    (tmp_path / "live" / "cam1.jpg").write_bytes(b"\xff\xd8fakejpeg\xff\xd9")
+    r = client.get("/live/cam1.jpg")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+    assert client.get("/live/..%2Fsecret.jpg").status_code in (400, 404)

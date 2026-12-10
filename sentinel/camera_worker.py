@@ -102,6 +102,9 @@ class CameraRunner:
         self.last_progress = time.monotonic()
         self.last_frame_mono: float | None = None
         self._fps_ema = 0.0
+        self.live_path = Path(data_dir) / "live" / f"{cam.camera_id}.jpg"
+        self.live_path.parent.mkdir(parents=True, exist_ok=True)
+        self._alerting: dict[int, tuple[str, float]] = {}  # track -> (label, until mono) for highlight
         self._last_frame_wall: float | None = None
         self.status.update(force=True, detector_device=getattr(detector, "device", None))
 
@@ -174,8 +177,12 @@ class CameraRunner:
         tracks, events = self.pipeline.process(det, frame.t)
         self.last_frame_mono = frame.t.mono_ts
 
-        if self.clips is not None:
-            self.clips.add_frame(self._annotate(frame.image, tracks, events), frame.t.mono_ts)
+        # One annotated JPEG per frame feeds both the live view and the clip recorder.
+        jpeg = self._annotated_jpeg(frame.image, tracks, events, frame.t.mono_ts)
+        if jpeg is not None:
+            self._publish_live(jpeg)
+        if self.clips is not None and jpeg is not None:
+            self.clips.add_jpeg(jpeg, frame.t.mono_ts)
             for e in events:
                 if e.event_type == "zone_intrusion" and e.zone_or_line in self.clip_rules:
                     e.clip_path = self.clips.start(e, frame.t.mono_ts)  # stored as clip_status=pending
@@ -207,14 +214,31 @@ class CameraRunner:
         log.info("EVENT %s %s track #%d (%s) %s", event.event_type, event.zone_or_line,
                  event.track_id, event.object_class, extra)
 
-    def _annotate(self, image, tracks, events):
+    def _annotated_jpeg(self, image, tracks, events, mono_ts) -> bytes | None:
+        """Draw zones, lines, boxes and recent alerts (held for 2 s), then JPEG-encode once."""
+        import cv2
+
         from sentinel.viz import draw_header, draw_rules, draw_tracks, event_alert_map
 
+        for tid, label in event_alert_map(events).items():
+            self._alerting[tid] = (label, mono_ts + 2.0)
+        self._alerting = {k: v for k, v in self._alerting.items() if v[1] >= mono_ts}
         img = image.copy()
         draw_rules(img, self.cam, self.pipeline.line_counts())
-        draw_tracks(img, tracks, event_alert_map(events))
-        draw_header(img, f"{self.cam.camera_id}  {time.strftime('%Y-%m-%d %H:%M:%S')}  tracks={len(tracks)}")
-        return img
+        draw_tracks(img, tracks, {k: v[0] for k, v in self._alerting.items()})
+        draw_header(img, f"{self.cam.camera_id}  {time.strftime('%Y-%m-%d %H:%M:%S')}  "
+                         f"tracks={len(tracks)}  fps={self._fps_ema:.1f}  events={self.status.data['events']}")
+        ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        return buf.tobytes() if ok else None
+
+    def _publish_live(self, jpeg: bytes) -> None:
+        """Newest annotated frame for the dashboard; atomic replace so readers never see half a file."""
+        try:
+            tmp = self.live_path.with_suffix(".tmp")
+            tmp.write_bytes(jpeg)
+            os.replace(tmp, self.live_path)
+        except OSError:
+            log.debug("live frame not written", exc_info=True)
 
     def _clip_done(self, event_id: str, status: str, path: str | None) -> None:
         """Runs on the encoder thread when a clip is ready, failed or skipped."""

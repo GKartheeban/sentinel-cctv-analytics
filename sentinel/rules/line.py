@@ -58,9 +58,11 @@ class LineCrossing(Rule):
                 self.count_in += 1
             else:
                 self.count_out += 1
+            label = self.cfg.in_label if direction == "IN" else self.cfg.out_label
             events.append(
                 self.make_event(
-                    tr, t, direction=direction, count_in=self.count_in, count_out=self.count_out
+                    tr, t, direction=direction, label=label, count_in=self.count_in,
+                    count_out=self.count_out, in_label=self.cfg.in_label, out_label=self.cfg.out_label,
                 )
             )
         return events

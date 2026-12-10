@@ -69,6 +69,8 @@ class LineCrossingRule(_RuleBase):
     type: Literal["line_crossing"]
     line: tuple[Point, Point]
     in_side: Literal["left", "right"] = "left"  # side of A->B that counts as IN
+    in_label: str = Field("IN", min_length=1, max_length=16)  # e.g. "L->R"; shown in video, events, dashboard
+    out_label: str = Field("OUT", min_length=1, max_length=16)  # e.g. "R->L"
     band_px: float = Field(6.0, ge=0)
     cooldown_s: float = Field(1.5, ge=0)
 
