@@ -9,7 +9,6 @@ workers are restarted, and no single failure stops the system.
 
 Built for the Velozity Global *CCTV Analytics Engineer* take-home.
 
-- **Demo video:** link coming soon
 - **Design answers:** [DESIGN_ANSWERS.md](DESIGN_ANSWERS.md)
 - **Benchmark:** [bench/results.md](bench/results.md)
 - **Sample output:** [samples/](samples/) (events.json, snapshots, clips)
@@ -56,6 +55,31 @@ Open **http://localhost:8000** (dashboard) or **http://localhost:8000/docs** (AP
 Each event has: `event_id, camera_id, event_type, track_id, object_class, timestamp,
 zone_or_line, confidence, bbox, snapshot_path`, plus `clip_path` / `clip_status` for
 intrusions, `extra` (direction and counts, or dwell time) and `stored_at`.
+
+---
+
+## Test it yourself (5 minutes)
+
+With the stack running (`./run.sh` from the release, or `docker compose up -d`):
+
+1. **Live detection:** open http://localhost:8000. Wait until someone steps onto the grass on cam1:
+   the zone turns red and an event appears in the feed. The vertical line counts **L->R / R->L**.
+2. **Events, snapshots, clips:** open http://localhost:8000/docs, then `GET /events?event_type=zone_intrusion&limit=3`,
+   then `GET /events/{id}/snapshot` and `GET /events/{id}/clip` (10 s MP4, 5 s before and after).
+3. **Stream drop:** `docker compose restart mediamtx`. Cameras show RECONNECTING, then RUNNING again by themselves.
+4. **Worker crash:** kill the cam1 process and watch the Orchestrator restart it (`restarts` goes up in `/health`):
+   ```bash
+   PID=$(curl -s localhost:8000/health | python3 -c "import sys,json; print(json.load(sys.stdin)['children']['camera:cam1']['pid'])")
+   docker compose exec engine sh -c "kill -9 $PID"
+   ```
+5. **Add / remove a camera at runtime:** `POST /cameras` in `/docs` with
+   ```json
+   {"camera_id": "cam3", "source": "rtsp://mediamtx:8554/cam2", "analysis_fps": 4,
+    "rules": [{"id": "demo_line", "type": "line_crossing", "line": [[384,120],[384,570]], "in_side": "left"}]}
+   ```
+   then `DELETE /cameras/cam3`.
+6. **Your own camera or video:** add it the same way with `rtsp://user:pass@ip:554/stream`, or put an MP4 in
+   `data/clips/` and point a camera at it.
 
 ---
 
