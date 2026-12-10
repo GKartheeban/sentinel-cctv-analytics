@@ -16,3 +16,7 @@ bench/results/
 
 # demo output
 out/
+
+# release artifacts (too big for git)
+dist/
+sentinel-images-*.tar.gz

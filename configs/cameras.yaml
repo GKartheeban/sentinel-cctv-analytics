@@ -51,14 +51,35 @@ cameras:
         threshold_s: 6
         gap_grace_s: 2
 
-  # cam2 streams a synthetic test pattern (no people): exercises connection,
-  # reconnect and health; expect zero events.
+  # cam2 streams data/clips/cam2.mp4: OpenCV's "vtest" pedestrian plaza sample
+  # (768x576, Apache 2.0). If the file is missing, the streamer sends a test pattern.
   - camera_id: cam2
     source: rtsp://mediamtx:8554/cam2
+    timezone: Asia/Kolkata
     priority: 2
-    analysis_fps: 2
+    analysis_fps: 4
+    classes: [person]
+    min_box_height_px: 30
     rules:
-      - id: dock_line
+      - id: restricted_corner
+        type: zone_intrusion
+        polygon: [[60, 330], [330, 330], [330, 560], [60, 560]]
+        classes: [person]
+        min_dwell_s: 0.5
+        min_conf: 0.4
+        save_clip: true
+
+      - id: plaza_line
         type: line_crossing
-        line: [[200, 400], [1000, 420]]
-        classes: [person, truck]
+        line: [[384, 120], [384, 570]]
+        in_side: left
+        in_label: "L->R"
+        out_label: "R->L"
+        classes: [person]
+
+      - id: centre_loiter
+        type: loitering
+        polygon: [[420, 200], [700, 200], [700, 450], [420, 450]]
+        classes: [person]
+        threshold_s: 8
+        gap_grace_s: 2
