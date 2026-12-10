@@ -1,0 +1,91 @@
+{
+  "hardware": {
+    "cpu": "AMD EPYC 7763 64-Core Processor",
+    "cores": 4,
+    "ram_gb": 15.6,
+    "gpu": "none (CPU only)"
+  },
+  "results": [
+    {
+      "streams": 1,
+      "cameras": [
+        "bench1"
+      ],
+      "target_fps": [
+        8
+      ],
+      "fps_per_stream": {
+        "bench1": 7.82
+      },
+      "fps_mean": 7.82,
+      "events": 41,
+      "latency_ms_p50": 73.6,
+      "latency_ms_p95": 143.2,
+      "latency_ms_max": 180.2,
+      "cpu_percent_mean": 335.2,
+      "cpu_percent_max": 376.3,
+      "ram_mb_mean": 311,
+      "ram_mb_max": 381,
+      "seconds": 61.2,
+      "problems": []
+    },
+    {
+      "streams": 2,
+      "cameras": [
+        "bench1",
+        "bench2"
+      ],
+      "target_fps": [
+        8,
+        4
+      ],
+      "fps_per_stream": {
+        "bench1": 7.74,
+        "bench2": 3.97
+      },
+      "fps_mean": 5.85,
+      "events": 64,
+      "latency_ms_p50": 91.0,
+      "latency_ms_p95": 239.0,
+      "latency_ms_max": 336.0,
+      "cpu_percent_mean": 288.0,
+      "cpu_percent_max": 380.4,
+      "ram_mb_mean": 507,
+      "ram_mb_max": 597,
+      "seconds": 61.2,
+      "problems": []
+    },
+    {
+      "streams": 4,
+      "cameras": [
+        "bench1",
+        "bench2",
+        "bench3",
+        "bench4"
+      ],
+      "target_fps": [
+        8,
+        4,
+        8,
+        4
+      ],
+      "fps_per_stream": {
+        "bench1": 5.04,
+        "bench2": 3.93,
+        "bench3": 5.09,
+        "bench4": 3.88
+      },
+      "fps_mean": 4.49,
+      "events": 125,
+      "latency_ms_p50": 192.7,
+      "latency_ms_p95": 321.1,
+      "latency_ms_max": 728.5,
+      "cpu_percent_mean": 360.5,
+      "cpu_percent_max": 389.1,
+      "ram_mb_mean": 1024,
+      "ram_mb_max": 1156,
+      "seconds": 61.3,
+      "problems": []
+    }
+  ]
+}

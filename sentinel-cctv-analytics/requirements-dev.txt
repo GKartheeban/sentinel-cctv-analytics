@@ -1,5 +1,0 @@
--r requirements.txt
-pytest>=8.0
-hypothesis>=6.100   # property tests for line crossing
-httpx>=0.27         # FastAPI TestClient
-ruff>=0.5

@@ -60,3 +60,27 @@ def test_query_filters_and_order(tmp_path):
 def test_event_ids_sort_by_time():
     ids = [new_event_id(t) for t in (1.0, 2.0, 3.0, 1000.0)]
     assert ids == sorted(ids)
+
+
+def test_stored_at_is_set_for_latency(tmp_path):
+    import time
+
+    sink = EventSink(str(tmp_path / "events.db"), str(tmp_path / "spool"))
+    e = ev(time.time() - 0.25)
+    sink.write(e)
+    row = get_event(connect(str(tmp_path / "events.db"), readonly=True), e.event_id)
+    assert 0.2 <= row["stored_at"] - row["timestamp"] < 5
+
+
+def test_old_database_gets_stored_at_column(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE events (event_id TEXT PRIMARY KEY, camera_id TEXT, event_type TEXT, track_id INTEGER,"
+                " object_class TEXT, timestamp REAL, zone_or_line TEXT, confidence REAL, bbox TEXT,"
+                " snapshot_path TEXT, clip_path TEXT, clip_status TEXT, extra TEXT)")
+    old.commit()
+    old.close()
+    sink = EventSink(str(path), str(tmp_path / "spool"))
+    assert sink.write(ev())  # works on a step-2/3 database without deleting it

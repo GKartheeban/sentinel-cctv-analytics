@@ -20,3 +20,10 @@ out/
 # release artifacts (too big for git)
 dist/
 sentinel-images-*.tar.gz
+
+# never commit packages or nested copies
+*.zip
+/sentinel-cctv-analytics/
+events.db*
+*.db-wal
+*.db-shm

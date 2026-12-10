@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS events (
     snapshot_path TEXT,
     clip_path     TEXT,
     clip_status   TEXT DEFAULT 'none',    -- none | pending | ready | failed | skipped
-    extra         TEXT DEFAULT '{}'       -- JSON: direction, dwell_s, counts
+    extra         TEXT DEFAULT '{}',      -- JSON: direction, dwell_s, counts
+    stored_at     REAL                    -- wall time the row was written (latency = stored_at - timestamp)
 );
 CREATE INDEX IF NOT EXISTS idx_events_cam_time  ON events(camera_id, timestamp);
 CREATE INDEX IF NOT EXISTS idx_events_type_time ON events(event_type, timestamp);
@@ -27,7 +28,20 @@ CREATE INDEX IF NOT EXISTS idx_events_type_time ON events(event_type, timestamp)
 
 
 COLUMNS = ("event_id", "camera_id", "event_type", "track_id", "object_class", "timestamp",
-           "zone_or_line", "confidence", "bbox", "snapshot_path", "clip_path", "clip_status", "extra")
+           "zone_or_line", "confidence", "bbox", "snapshot_path", "clip_path", "clip_status", "extra",
+           "stored_at")
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Add columns introduced after a database was first created (keeps existing data)."""
+    have = {row[1] for row in conn.execute("PRAGMA table_info(events)")}
+    if "stored_at" not in have:
+        try:
+            conn.execute("ALTER TABLE events ADD COLUMN stored_at REAL")
+            conn.commit()
+        except sqlite3.OperationalError as exc:  # another camera process added it first
+            if "duplicate column" not in str(exc):
+                raise
 
 
 def connect(path: str, readonly: bool = False) -> sqlite3.Connection:
@@ -38,6 +52,7 @@ def connect(path: str, readonly: bool = False) -> sqlite3.Connection:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
         conn.executescript(SCHEMA)
+        _migrate(conn)
     conn.execute("PRAGMA busy_timeout=5000")
     return conn
 

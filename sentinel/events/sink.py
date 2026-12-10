@@ -37,6 +37,7 @@ def _row(e: Event) -> tuple:
     d["bbox"] = json.dumps(list(e.bbox))
     d["extra"] = json.dumps(e.extra)
     d["clip_status"] = "pending" if e.clip_path else "none"
+    d["stored_at"] = time.time()  # for end-to-end latency: stored_at - timestamp (capture time)
     return tuple(d.get(c) for c in COLUMNS)
 
 
